@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">MindfulGuard</string>
+    <string name="accessibility_service_label">MindfulGuard App Guard</string>
+    <string name="accessibility_service_description">Listens only for app window changes so MindfulGuard can pause selected apps.</string>
+</resources>
