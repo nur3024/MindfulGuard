@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import java.util.concurrent.ConcurrentHashMap
 
 private val Context.settingsDataStore by preferencesDataStore(name = "mindful_guard_settings")
 
@@ -33,7 +32,6 @@ data class SettingsSnapshot(
 class SettingsRepository(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _settings = MutableStateFlow(SettingsSnapshot())
-    private val sessionMinutes = ConcurrentHashMap<String, Int>()
     private val initialLoad = CompletableDeferred<Unit>()
 
     val settings: StateFlow<SettingsSnapshot> = _settings.asStateFlow()
@@ -108,15 +106,7 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    fun startSession(packageName: String, minutes: Int) {
-        sessionMinutes[packageName] = minutes
-        setCooldown(packageName, System.currentTimeMillis() + minutes * 60_000L)
-    }
-
-    /** Length of the latest session, or 0 if unknown (for example after a process restart). */
-    fun lastSessionMinutes(packageName: String): Int = sessionMinutes[packageName] ?: 0
-
-    private fun setCooldown(packageName: String, expiry: Long) {
+    fun setCooldown(packageName: String, expiry: Long) {
         val now = System.currentTimeMillis()
         _settings.update { current ->
             val updated = (current.cooldowns + (packageName to expiry))

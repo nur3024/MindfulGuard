@@ -1,6 +1,6 @@
 # MindfulGuard
 
-An Android app that pauses distracting apps when you open them, asks whether you meant to, and tells you when the time you chose is up.
+An Android app that pauses distracting apps when you open them and asks whether you meant to.
 
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
@@ -10,7 +10,6 @@ An Android app that pauses distracting apps when you open them, asks whether you
 
 - **Pause before opening.** Choose which apps to guard. Opening one shows a pause screen first.
 - **Intentional sessions.** Pick 1 to 120 minutes, then use the app without interruption.
-- **Time's up reminder.** When the session ends and you are still in the app, MindfulGuard offers to step back or add a few minutes.
 - **Better alternatives.** Jump from the pause screen to your calendar, reminders or a priority note.
 - **Themes.** Change the popup's background, font, card style and entrance animation.
 - **Light on battery.** There is no polling and no foreground service.
@@ -43,12 +42,12 @@ If Android shows **Restricted setting**, open the app's info page, tap **⋮ →
 
 | Part | Role |
 | --- | --- |
-| `AppGuardAccessibilityService` | Notices when a guarded app opens and holds one delayed callback for the end of the current session |
-| `InterceptionActivity` | Shows the pause, time selection and time's up screens |
+| `AppGuardAccessibilityService` | Notices when a guarded app opens |
+| `InterceptionActivity` | Shows the pause and time selection screens |
 | `SettingsRepository` | Stores guarded apps, sessions, shortcuts and theme in Preferences DataStore |
 | `MainActivity` | Hosts the settings and theme screens |
 
-If the phone is locked when a session ends, the check runs again after unlock. In split screen or picture-in-picture, the app may misjudge which app is in use.
+Known issue: when a session ends while you are still in the app, no reminder appears until you switch windows. Fixed in v1.2.
 
 Built with Kotlin, Jetpack Compose and Material 3.
 

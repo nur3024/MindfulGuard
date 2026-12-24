@@ -10,27 +10,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -66,8 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -85,14 +73,11 @@ import com.example.mindfulguard.ui.components.cardContainerColor
 import com.example.mindfulguard.ui.components.cardShape
 import com.example.mindfulguard.ui.theme.MindfulGuardTheme
 import com.example.mindfulguard.ui.theme.toFontFamily
-import kotlinx.coroutines.delay
 
 class InterceptionActivity : ComponentActivity() {
     private val repository by lazy { (application as MindfulGuardApplication).settingsRepository }
     private var targetPackageState by mutableStateOf("")
     private var isPreviewState by mutableStateOf(false)
-    private var sessionEndedState by mutableStateOf(false)
-    private var sessionMinutesState by mutableIntStateOf(0)
     private var intentEpoch by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -105,13 +90,14 @@ class InterceptionActivity : ComponentActivity() {
                 InterceptionRoute(
                     targetPackage = targetPackageState,
                     intentEpoch = intentEpoch,
-                    sessionEnded = sessionEndedState,
-                    sessionMinutes = sessionMinutesState,
                     theme = settings.theme,
                     shortcuts = settings.shortcuts,
                     onContinue = { minutes ->
                         if (!isPreviewState && targetPackageState.isNotBlank()) {
-                            repository.startSession(targetPackageState, minutes)
+                            repository.setCooldown(
+                                targetPackageState,
+                                System.currentTimeMillis() + minutes * 60_000L
+                            )
                         }
                         finish()
                     },
@@ -139,8 +125,6 @@ class InterceptionActivity : ComponentActivity() {
     private fun readIntent(intent: Intent?) {
         targetPackageState = intent?.getStringExtra(EXTRA_PACKAGE_NAME).orEmpty()
         isPreviewState = intent?.getBooleanExtra(EXTRA_IS_PREVIEW, false) ?: false
-        sessionEndedState = intent?.getBooleanExtra(EXTRA_SESSION_ENDED, false) ?: false
-        sessionMinutesState = intent?.getIntExtra(EXTRA_SESSION_MINUTES, 0) ?: 0
         intentEpoch++
     }
 
@@ -205,8 +189,6 @@ class InterceptionActivity : ComponentActivity() {
     companion object {
         const val EXTRA_PACKAGE_NAME = "target_package"
         const val EXTRA_IS_PREVIEW = "is_preview"
-        const val EXTRA_SESSION_ENDED = "session_ended"
-        const val EXTRA_SESSION_MINUTES = "session_minutes"
         private val DEFAULT_REMINDER_PACKAGES = listOf(
             "com.google.android.apps.tasks",
             "com.samsung.android.app.taskedge",
@@ -221,31 +203,11 @@ private enum class InterceptionStep {
     TIME_INTENTION
 }
 
-private const val EXIT_MILLIS = 180
-
-/** A ring that quietly runs out once, then stops drawing new frames. */
-@Composable
-private fun SessionEndedRing(color: Color, trackColor: Color) {
-    val remaining = remember { Animatable(1f) }
-    LaunchedEffect(Unit) {
-        remaining.animateTo(0f, tween(1400, delayMillis = 200, easing = FastOutSlowInEasing))
-    }
-    Canvas(Modifier.size(56.dp).padding(3.dp)) {
-        val stroke = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
-        drawCircle(trackColor, style = stroke)
-        if (remaining.value > 0f) {
-            drawArc(color, startAngle = -90f, sweepAngle = 360f * remaining.value, useCenter = false, style = stroke)
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InterceptionRoute(
     targetPackage: String,
     intentEpoch: Int,
-    sessionEnded: Boolean,
-    sessionMinutes: Int,
     theme: ThemeConfig,
     shortcuts: ProductivityShortcuts,
     onContinue: (Int) -> Unit,
@@ -256,7 +218,7 @@ private fun InterceptionRoute(
 ) {
     val context = LocalContext.current
     var step by remember(intentEpoch) { mutableStateOf(InterceptionStep.PRIMARY_PAUSE) }
-    var minutes by remember(intentEpoch) { mutableIntStateOf(if (sessionEnded) 2 else 5) }
+    var minutes by remember(intentEpoch) { mutableIntStateOf(5) }
     var visible by remember(intentEpoch) { mutableStateOf(false) }
 
     val appName = remember(targetPackage) {
@@ -272,30 +234,25 @@ private fun InterceptionRoute(
         }
     }
 
-    // Let the card settle away before the activity closes.
-    var pendingExit by remember(intentEpoch) { mutableStateOf<(() -> Unit)?>(null) }
-    val leave: (() -> Unit) -> Unit = { action ->
-        if (pendingExit == null) {
-            pendingExit = action
-            visible = false
-        }
-    }
-    LaunchedEffect(pendingExit) {
-        pendingExit?.let { action ->
-            delay(EXIT_MILLIS.toLong())
-            action()
-        }
-    }
-
     BackHandler {
         if (step == InterceptionStep.TIME_INTENTION) {
             step = InterceptionStep.PRIMARY_PAUSE
         } else {
-            leave(onExitHome)
+            onExitHome()
         }
     }
 
     LaunchedEffect(intentEpoch) { visible = true }
+    val infiniteTransition = rememberInfiniteTransition(label = "breathing")
+    val breathingScale by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.02f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "breathingScale"
+    )
 
     val isDark = theme.background == PopupBackground.OLED_BLACK || theme.background == PopupBackground.CUSTOM_GALLERY
     val textColor = if (isDark) Color(0xFFF3F4F3) else MaterialTheme.colorScheme.onSurface
@@ -314,28 +271,12 @@ private fun InterceptionRoute(
                 .align(Alignment.Center)
                 .padding(24.dp),
             enter = when (theme.animation) {
-                PopupEntrance.GENTLE_FADE_SCALE -> fadeIn(tween(220)) + scaleIn(
-                    spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
-                    initialScale = 0.92f
-                )
+                PopupEntrance.GENTLE_FADE_SCALE -> fadeIn(tween(260)) + scaleIn(initialScale = 0.94f)
                 PopupEntrance.CALM_BREATHING_PULSE -> fadeIn(tween(340))
-                PopupEntrance.SLIDE_UP -> fadeIn(tween(220)) + slideInVertically(
-                    spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
-                ) { it / 5 }
-            },
-            exit = fadeOut(tween(EXIT_MILLIS)) + scaleOut(tween(EXIT_MILLIS), targetScale = 0.96f)
+                PopupEntrance.SLIDE_UP -> fadeIn(tween(260)) + slideInVertically(initialOffsetY = { it / 6 })
+            }
         ) {
             val scaleModifier = if (theme.animation == PopupEntrance.CALM_BREATHING_PULSE) {
-                // Created only for this theme so other themes go fully idle once settled.
-                val breathingScale by rememberInfiniteTransition(label = "breathing").animateFloat(
-                    initialValue = 1f,
-                    targetValue = 1.02f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(3400, easing = EaseInOutSine),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "breathingScale"
-                )
                 Modifier.graphicsLayer {
                     scaleX = breathingScale
                     scaleY = breathingScale
@@ -352,15 +293,7 @@ private fun InterceptionRoute(
             ) {
                 AnimatedContent(
                     targetState = step,
-                    transitionSpec = {
-                        val direction = if (targetState == InterceptionStep.TIME_INTENTION) 1 else -1
-                        (fadeIn(tween(220, delayMillis = 60)) +
-                            slideInHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { direction * it / 8 })
-                            .togetherWith(
-                                fadeOut(tween(120)) + slideOutHorizontally(tween(180)) { -direction * it / 8 }
-                            )
-                            .using(SizeTransform(clip = false) { _, _ -> spring(stiffness = Spring.StiffnessMediumLow) })
-                    },
+                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
                     label = "step"
                 ) { current ->
                     if (current == InterceptionStep.PRIMARY_PAUSE) {
@@ -383,19 +316,8 @@ private fun InterceptionRoute(
                                     )
                                 }
                             }
-                            if (sessionEnded) {
-                                SessionEndedRing(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = secondaryColor.copy(alpha = 0.25f)
-                                )
-                            }
                             Text(
-                                when {
-                                    !sessionEnded -> "IS THAT REALLY WHAT YOU HAVE TAKEN YOUR PHONE FOR?"
-                                    sessionMinutes == 1 -> "Your 1 minute is up"
-                                    sessionMinutes > 1 -> "Your $sessionMinutes minutes are up"
-                                    else -> "Your time is up"
-                                },
+                                "IS THAT REALLY WHAT YOU HAVE TAKEN YOUR PHONE FOR?",
                                 fontFamily = theme.font.toFontFamily(),
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
@@ -403,24 +325,20 @@ private fun InterceptionRoute(
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                if (sessionEnded) {
-                                    "You planned this pause when you opened $appName. A good moment to step back."
-                                } else {
-                                    "Opening $appName — choose intentionally."
-                                },
+                                "Opening $appName — choose intentionally.",
                                 fontFamily = theme.font.toFontFamily(),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = secondaryColor,
                                 textAlign = TextAlign.Center
                             )
                             Button(
-                                onClick = { leave(onExitHome) },
+                                onClick = onExitHome,
                                 shape = shape,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(52.dp)
                             ) {
-                                Text(if (sessionEnded) "Step back" else "No, take me back")
+                                Text("No, take me back")
                             }
                             if (hasAnyShortcut) {
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
@@ -458,7 +376,7 @@ private fun InterceptionRoute(
                                 shape = shape,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(if (sessionEnded) "I need a little longer" else "Yes, continue")
+                                Text("Yes, continue")
                             }
                         }
                     } else {
@@ -468,11 +386,7 @@ private fun InterceptionRoute(
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             Text(
-                                if (sessionEnded) {
-                                    "How many more minutes do you need?"
-                                } else {
-                                    "How many minutes do you intend to spend here?"
-                                },
+                                "How many minutes do you intend to spend here?",
                                 fontFamily = theme.font.toFontFamily(),
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.SemiBold,
@@ -495,30 +409,17 @@ private fun InterceptionRoute(
                                 FilledTonalIconButton(onClick = { minutes-- }, enabled = minutes > 1) {
                                     Icon(Icons.Outlined.Remove, contentDescription = "Decrease minutes")
                                 }
-                                AnimatedContent(
-                                    targetState = minutes,
-                                    transitionSpec = {
-                                        val direction = if (targetState > initialState) 1 else -1
-                                        (fadeIn(tween(160)) + slideInVertically(tween(200)) { direction * it / 2 })
-                                            .togetherWith(
-                                                fadeOut(tween(100)) + slideOutVertically(tween(200)) { -direction * it / 2 }
-                                            )
-                                            .using(SizeTransform(clip = false))
-                                    },
-                                    label = "minutes"
-                                ) { value ->
-                                    Text(
-                                        "$value min",
-                                        style = MaterialTheme.typography.headlineMedium,
-                                        color = textColor
-                                    )
-                                }
+                                Text(
+                                    "$minutes min",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = textColor
+                                )
                                 FilledTonalIconButton(onClick = { minutes++ }, enabled = minutes < 120) {
                                     Icon(Icons.Outlined.Add, contentDescription = "Increase minutes")
                                 }
                             }
                             Button(
-                                onClick = { leave { onContinue(minutes) } },
+                                onClick = { onContinue(minutes) },
                                 shape = shape,
                                 modifier = Modifier
                                     .fillMaxWidth()
